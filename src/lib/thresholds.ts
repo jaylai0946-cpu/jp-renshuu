@@ -29,7 +29,8 @@ export interface Thresholds {
 /** Apple Pencil：有筆尖精度，可以稍微嚴一點 */
 export const PEN: Thresholds = {
   startMax: 22,
-  shapeMax: 16,
+  // 形狀是在「整個字對齊大小、位置之後」比的（見 score.ts），不再被寫小、寫偏拉高，可以收緊
+  shapeMax: 13,
   shapeGood: 9,
   // 用範本加位移、縮放、抖動模擬：故意寫成相似字能抓到 87–98%，
   // 寫對但很潦草的被誤判成 ✕ 在 2220 次裡最多 5 次（scripts 見 score.test.ts）
@@ -41,7 +42,7 @@ export const PEN: Thresholds = {
 /** 手指或滑鼠：接觸面積大、控制差，門檻放寬 */
 export const FINGER: Thresholds = {
   startMax: 30,
-  shapeMax: 23,
+  shapeMax: 17,
   shapeGood: 14,
   // 手指抖得多，要差更多才敢說寫成別的字
   confuseStrong: 4,

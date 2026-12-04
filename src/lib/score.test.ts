@@ -110,40 +110,37 @@ describe('方向寫反', () => {
 })
 
 describe('形狀偏掉', () => {
-  it('整個字平移一點點判成 △，不是 ✕', () => {
-    const score = scoreCharacter(
-      'あ',
-      trace('あ', (p) => ({ x: p.x + 19, y: p.y })),
-      SIZE,
-      PEN,
-    )
-    expect(score.verdict).toBe('shape')
-    expect(score.message).toContain('筆順對了')
+  it('整個字平移一點點、寫小一點還是 ◎（比的是形狀，不是擺在格子哪裡）', () => {
+    expect(scoreCharacter('あ', trace('あ', (p) => ({ x: p.x + 19, y: p.y })), SIZE, PEN).verdict).toBe('ok')
+    expect(scoreCharacter('あ', trace('あ', (p) => ({ x: 30 + p.x * 0.6, y: 30 + p.y * 0.6 })), SIZE, PEN).verdict).toBe('ok')
   })
 
-  it('△ 會標出是哪幾筆', () => {
+  it('有一筆偏了：△，標出是哪一筆', () => {
     const strokes = trace('あ', (p, _i, s) => (s === 1 ? { x: p.x + 19, y: p.y } : p))
     const score = scoreCharacter('あ', strokes, SIZE, PEN)
     expect(score.verdict).toBe('shape')
+    expect(score.message).toContain('筆順對了')
     expect(score.problemStrokes).toEqual([2])
     expect(score.strokes[0].verdict).toBe('ok')
     expect(score.strokes[1].verdict).toBe('shape')
   })
 
-  it('偏太多就變 ✕', () => {
-    const score = scoreCharacter(
-      'あ',
-      trace('あ', (p) => ({ x: p.x + 40, y: p.y + 40 })),
-      SIZE,
-      PEN,
-    )
-    expect(score.verdict).toBe('bad')
+  it('整個字太偏、太小、太大：△，說是位置或大小的問題', () => {
+    const far = scoreCharacter('あ', trace('あ', (p) => ({ x: p.x + 40, y: p.y + 40 })), SIZE, PEN)
+    expect(far.verdict).toBe('shape')
+    expect(far.message).toContain('寫在中間')
+    const tiny = scoreCharacter('あ', trace('あ', (p) => ({ x: 40 + p.x * 0.35, y: 40 + p.y * 0.35 })), SIZE, PEN)
+    expect(tiny.message).toContain('太小')
+  })
+
+  it('小字（ゃ）寫成大字（や）的大小：會被提醒', () => {
+    expect(scoreCharacter('ゃ', trace('や'), SIZE, PEN).message).toContain('小字')
   })
 })
 
 describe('門檻', () => {
   it('手指的門檻比筆寬鬆：同一份輸入筆判 △、手指判 ◎', () => {
-    const strokes = trace('あ', (p) => ({ x: p.x + 19, y: p.y }))
+    const strokes = trace('あ', (p, _i, s) => (s === 1 ? { x: p.x + 15, y: p.y } : p))
     expect(scoreCharacter('あ', strokes, SIZE, PEN).verdict).toBe('shape')
     expect(scoreCharacter('あ', strokes, SIZE, FINGER).verdict).toBe('ok')
   })

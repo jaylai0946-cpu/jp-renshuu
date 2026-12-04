@@ -68,7 +68,16 @@ export function scoreCharacter(
   }
 
   const normalized = userStrokes.map((raw) => resample(toKanjiVGSpace(raw, canvasSize), SAMPLES_PER_STROKE))
-  const strokes = normalized.map((user, i) => scoreStroke(user, template[i], thresholds))
+  /*
+   * 逐筆比形狀之前，先把整個字（使用者的和範本的）縮放、平移到同樣大小置中。
+   * 寫得比範本小一圈、或整個偏一點，是手寫很常見的事，不該讓每一筆都「形狀偏了」；
+   * 各筆之間的相對位置還在，所以筆順、起筆、比例寫錯照樣抓得到。
+   * 字擺在格子裡的位置和大小另外看，差太多才提醒（小字ゃ寫成大字也會被抓）。
+   */
+  const shape = normalizeChar(normalized)
+  const shapeTemplate = normalTemplate(ch)
+  const strokes = shape.map((user, i) => scoreStroke(user, shapeTemplate[i], thresholds))
+  const misplaced = placementOff(normalized, template, ch in SMALL_TO_LARGE)
 
   const problemStrokes = strokes
     .map((s, i) => (s.verdict === 'ok' ? 0 : i + 1))
@@ -132,6 +141,17 @@ export function scoreCharacter(
       expected,
       actual,
       message: `筆順對了，第 ${problemStrokes.join('、')} 筆的形狀再修一下`,
+      problemStrokes,
+    }
+  }
+
+  if (misplaced) {
+    return {
+      verdict: 'shape',
+      strokes,
+      expected,
+      actual,
+      message: misplaced,
       problemStrokes,
     }
   }
@@ -204,6 +224,34 @@ export function normalizeChar(strokes: Point[][]): Point[][] {
   const cy = (minY + maxY) / 2
   const half = KANJIVG_SIZE / 2
   return strokes.map((st) => st.map((p) => ({ x: half + (p.x - cx) * k, y: half + (p.y - cy) * k })))
+}
+
+/** 字的位置、大小跟格子裡的範本差多少才提醒（KanjiVG 座標；大小是比例） */
+const PLACE_OFFSET = 26
+const SIZE_MIN = 0.5
+const SIZE_MAX = 1.35
+/** 小字（ゃ、ッ…）的範本只比大字小兩成多，要更嚴才分得出「寫成大字」 */
+const SMALL_SIZE_MAX = 1.2
+
+function bbox(strokes: Point[][]) {
+  const all = strokes.flat()
+  const xs = all.map((p) => p.x)
+  const ys = all.map((p) => p.y)
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
+  return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, size: Math.max(x1 - x0, y1 - y0, 1) }
+}
+
+/** 整個字寫得太偏、太小、太大就回一句提醒，不然回 undefined */
+function placementOff(user: Point[][], template: Point[][], small: boolean): string | undefined {
+  if (!user.flat().length) return undefined
+  const u = bbox(user)
+  const t = bbox(template)
+  const ratio = u.size / t.size
+  if (ratio < SIZE_MIN) return '形狀對了，字寫得太小，寫大一點、填滿格子'
+  if (small && ratio > SMALL_SIZE_MAX) return '形狀對了，這是小字，要寫小一點、靠下'
+  if (ratio > SIZE_MAX) return '形狀對了，字寫得太大，照格子裡的大小寫'
+  if (Math.hypot(u.cx - t.cx, u.cy - t.cy) > PLACE_OFFSET) return '形狀對了，字偏到格子一邊去了，寫在中間'
+  return undefined
 }
 
 function normalTemplate(ch: string): Point[][] {

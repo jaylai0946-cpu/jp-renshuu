@@ -1,9 +1,10 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
 import { STORAGE_KEY } from '../constants'
 import { UNIT_BY_ID } from '../data/units'
 import { emptyState } from '../lib/storage'
+import { JUDGE_DELAY_MS } from './WritingPad'
 import { KANJIVG_SIZE, outlineFor } from '../lib/strokes'
 import type { AppState } from '../types'
 
@@ -125,20 +126,27 @@ describe('手寫分頁', () => {
     })
   }
 
-  /** 三筆都畫成同一條短橫線：筆畫數對，但形狀和筆順都錯 */
+  /** 每一筆都畫成左上角一條短橫線（一筆一行，不會被當成斷觸接起來）：筆畫數對，但形狀和筆順都錯 */
   function scribble(strokes: number) {
     const canvas = screen.getByLabelText('手寫區')
     for (let id = 1; id <= strokes; id++) {
-      fireEvent.pointerDown(canvas, { pointerId: id, pointerType: 'pen', clientX: 5, clientY: 5 })
-      fireEvent.pointerMove(canvas, { pointerId: id, pointerType: 'pen', clientX: 15, clientY: 6 })
-      fireEvent.pointerUp(canvas, { pointerId: id, pointerType: 'pen', clientX: 15, clientY: 6 })
+      const y = 5 + id * 30
+      fireEvent.pointerDown(canvas, { pointerId: id, pointerType: 'pen', clientX: 5, clientY: y })
+      fireEvent.pointerMove(canvas, { pointerId: id, pointerType: 'pen', clientX: 15, clientY: y + 1 })
+      fireEvent.pointerUp(canvas, { pointerId: id, pointerType: 'pen', clientX: 15, clientY: y + 1 })
     }
   }
 
-  it('寫對了出現「下一個」，按了換下一個字', () => {
+  /** 筆數寫滿之後會等一下才判分（等斷觸接回來），測試要跟著等 */
+  async function waitJudge() {
+    await act(() => new Promise((r) => setTimeout(r, JUDGE_DELAY_MS + 40)))
+  }
+
+  it('寫對了出現「下一個」，按了換下一個字', async () => {
     openWriting()
     fireEvent.click(screen.getByRole('button', { name: '描寫' }))
     traceExactly('あ')
+    await waitJudge()
 
     expect(screen.getByText('正確')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '重來' })).toBeNull()
@@ -147,10 +155,11 @@ describe('手寫分頁', () => {
     expect(screen.getByText('已寫 0 / 2 筆')).toBeInTheDocument()
   })
 
-  it('寫錯了出現「重來」，按了清掉重寫，字不變', () => {
+  it('寫錯了出現「重來」，按了清掉重寫，字不變', async () => {
     openWriting()
     fireEvent.click(screen.getByRole('button', { name: '默寫' }))
     scribble(3)
+    await waitJudge()
 
     expect(screen.getByText('寫錯了')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '下一個' })).toBeNull()
@@ -163,7 +172,7 @@ describe('手寫分頁', () => {
     expect(screen.queryByRole('button', { name: '重來' })).toBeNull()
   })
 
-  it('每日練習的默寫題：寫錯也有「下一個」，就在結果旁邊；按了換下一題', () => {
+  it('每日練習的默寫題：寫錯也有「下一個」，就在結果旁邊；按了換下一題', async () => {
     seed((s) => {
       s.settings.newPerDay = 0
       s.settings.writePerDay = 3
@@ -176,9 +185,11 @@ describe('手寫分頁', () => {
     // 一筆一筆亂畫到判分為止（每個字筆畫數不同）
     const canvas = screen.getByLabelText('手寫區')
     for (let id = 1; id <= 6 && !screen.queryByText('寫錯了'); id++) {
-      fireEvent.pointerDown(canvas, { pointerId: id, pointerType: 'pen', clientX: 5, clientY: 5 })
-      fireEvent.pointerMove(canvas, { pointerId: id, pointerType: 'pen', clientX: 15, clientY: 6 })
-      fireEvent.pointerUp(canvas, { pointerId: id, pointerType: 'pen', clientX: 15, clientY: 6 })
+      const y = 5 + id * 30
+      fireEvent.pointerDown(canvas, { pointerId: id, pointerType: 'pen', clientX: 5, clientY: y })
+      fireEvent.pointerMove(canvas, { pointerId: id, pointerType: 'pen', clientX: 15, clientY: y + 1 })
+      fireEvent.pointerUp(canvas, { pointerId: id, pointerType: 'pen', clientX: 15, clientY: y + 1 })
+      await waitJudge()
     }
     expect(screen.getByText('寫錯了')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '重來' })).toBeInTheDocument()
@@ -189,10 +200,11 @@ describe('手寫分頁', () => {
     expect(screen.getByText(/第 2 \/ 3 題/)).toBeInTheDocument()
   })
 
-  it('寫完後工具列收起來，結果列取代它', () => {
+  it('寫完後工具列收起來，結果列取代它', async () => {
     openWriting()
     fireEvent.click(screen.getByRole('button', { name: '描寫' }))
     scribble(3)
+    await waitJudge()
     expect(screen.queryByRole('button', { name: '上一筆復原' })).toBeNull()
     expect(screen.getByRole('status')).toHaveClass('wresult')
   })
@@ -292,7 +304,7 @@ describe('手寫分頁', () => {
     expect(screen.getByText('已寫 0 / 3 筆')).toBeInTheDocument()
   })
 
-  it('pointercancel（被系統手勢打斷）不會留下半截的筆畫', () => {
+  it('pointercancel（被系統打斷）時已經寫的那段留著，不會整筆消失', () => {
     seed((s) => { s.settings.penOnly = false })
     openWriting()
     fireEvent.click(screen.getByRole('button', { name: '描寫' }))
@@ -302,7 +314,43 @@ describe('手寫分頁', () => {
     fireEvent.pointerMove(canvas, { pointerId: 1, pointerType: 'touch', clientX: 60, clientY: 20 })
     fireEvent.pointerCancel(canvas, { pointerId: 1, pointerType: 'touch' })
 
-    expect(screen.getByText('已寫 0 / 3 筆')).toBeInTheDocument()
+    expect(screen.getByText('已寫 1 / 3 筆')).toBeInTheDocument()
+  })
+
+  it('斷觸：筆在剛離開的地方馬上又碰回來，接成同一筆；離得遠就是新的一筆', () => {
+    openWriting()
+    fireEvent.click(screen.getByRole('button', { name: '描寫' }))
+    const canvas = screen.getByLabelText('手寫區')
+    const pen = (id: number, x: number, y: number) => ({ pointerId: id, pointerType: 'pen', clientX: x, clientY: y })
+
+    fireEvent.pointerDown(canvas, pen(1, 40, 40))
+    fireEvent.pointerMove(canvas, pen(1, 80, 42))
+    fireEvent.pointerUp(canvas, pen(1, 80, 42))
+    // 筆尖一離開又馬上從同一點繼續
+    fireEvent.pointerDown(canvas, pen(2, 82, 43))
+    fireEvent.pointerMove(canvas, pen(2, 120, 45))
+    fireEvent.pointerUp(canvas, pen(2, 120, 45))
+    expect(screen.getByText('已寫 1 / 3 筆')).toBeInTheDocument()
+
+    // 下一筆從別的地方起筆：照常算新的一筆
+    fireEvent.pointerDown(canvas, pen(3, 60, 10))
+    fireEvent.pointerMove(canvas, pen(3, 60, 120))
+    fireEvent.pointerUp(canvas, pen(3, 60, 120))
+    expect(screen.getByText('已寫 2 / 3 筆')).toBeInTheDocument()
+  })
+
+  it('放開事件掉了也不會卡住：過一陣子再下筆照樣寫得了', async () => {
+    openWriting()
+    fireEvent.click(screen.getByRole('button', { name: '描寫' }))
+    const canvas = screen.getByLabelText('手寫區')
+    fireEvent.pointerDown(canvas, { pointerId: 1, pointerType: 'pen', clientX: 40, clientY: 40 })
+    fireEvent.pointerMove(canvas, { pointerId: 1, pointerType: 'pen', clientX: 80, clientY: 40 })
+    // 沒有 pointerup。過了一段時間，新的筆下去
+    await act(() => new Promise((r) => setTimeout(r, 650)))
+    fireEvent.pointerDown(canvas, { pointerId: 2, pointerType: 'pen', clientX: 60, clientY: 10 })
+    fireEvent.pointerMove(canvas, { pointerId: 2, pointerType: 'pen', clientX: 60, clientY: 120 })
+    fireEvent.pointerUp(canvas, { pointerId: 2, pointerType: 'pen', clientX: 60, clientY: 120 })
+    expect(screen.getByText('已寫 2 / 3 筆')).toBeInTheDocument()
   })
 
   it('第二根手指不會插隊畫出第二條線', () => {

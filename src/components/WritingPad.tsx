@@ -43,6 +43,12 @@ interface CellState {
 
 const emptyCell = (): CellState => ({ strokes: [], score: null })
 
+/**
+ * 筆數寫滿之後等這麼久才判分。斷觸時最後一筆會先斷成一段，筆馬上碰回來接上；
+ * 不等一下的話，斷掉的那半筆會先被拿去判分。比 Brush 的 STITCH_MS 長一點，人感覺不出來
+ */
+export const JUDGE_DELAY_MS = 220
+
 /** 同一顆按鈕在兩種模式的意思相反，文字要跟著換 */
 function ghostLabel(mode: WritingPadProps['mode'], showing: boolean): string {
   if (mode === 'trace') return showing ? '蓋住範本' : '顯示範本'
@@ -76,6 +82,11 @@ export function WritingPad({
    */
   const [showGhost, setShowGhost] = useState(mode === 'trace')
   const [reported, setReported] = useState(false)
+  // 判分延遲用：計時器、和計時器觸發時要用的「是否已回報」
+  const judgeTimer = useRef<number | undefined>(undefined)
+  const reportedRef = useRef(false)
+  reportedRef.current = reported
+  useEffect(() => () => window.clearTimeout(judgeTimer.current), [])
   /**
    * 這個字有沒有哪一筆不是用 Apple Pencil 寫的。
    * penOnly 開著但人在筆電上用滑鼠寫，照筆的標準判會幾乎全錯，所以改用寬鬆的門檻
@@ -86,6 +97,7 @@ export function WritingPad({
   const resetKey = `${text}|${mode}`
   const [prevKey, setPrevKey] = useState(resetKey)
   if (resetKey !== prevKey) {
+    window.clearTimeout(judgeTimer.current)
     setPrevKey(resetKey)
     setCells(chars.map(emptyCell))
     setShowGhost(mode === 'trace')
@@ -100,41 +112,49 @@ export function WritingPad({
    * 收下一筆。評分和 onJudged 都在 handler 裡算完才 setCells——
    * 寫進 updater 的話 StrictMode 會跑兩次，熟練度會被記兩次。
    */
-  function addStroke(cellIndex: number, points: InkPoint[], byPen: boolean) {
+  function addStroke(cellIndex: number, points: InkPoint[], byPen: boolean, continued: boolean) {
+    window.clearTimeout(judgeTimer.current)
     // 這一輪 render 的 thresholds 還是舊的，評分要用這一筆算進去之後的門檻
     const nowLoose = loose || !byPen
     if (nowLoose !== loose) setLoose(nowLoose)
     const th = thresholdsFor(penOnly && !nowLoose)
 
-    const next = cells.map((c, i) =>
-      i === cellIndex ? { ...c, strokes: [...c.strokes, points] } : c,
-    )
+    // 斷觸接回來的那段接到上一筆後面，不算新的一筆
+    const append = (strokes: InkPoint[][]) =>
+      continued && strokes.length
+        ? [...strokes.slice(0, -1), [...strokes[strokes.length - 1], ...points]]
+        : [...strokes, points]
+    const next = cells.map((c, i) => (i === cellIndex ? { strokes: append(c.strokes), score: null } : c))
+    setCells(next)
 
-    // 每一格都寫滿該有的筆數才評總分
-    if (!next.every((c, i) => c.strokes.length >= strokeCount(chars[i]))) {
-      setCells(next)
-      return
-    }
+    // 每一格都寫滿該有的筆數才評總分；等一下再評，斷觸的話筆會馬上接回來
+    if (!next.every((c, i) => c.strokes.length >= strokeCount(chars[i]))) return
+    judgeTimer.current = window.setTimeout(() => judge(next, th), JUDGE_DELAY_MS)
+  }
 
+  function judge(next: CellState[], th: ReturnType<typeof thresholdsFor>) {
     const scored = next.map((c, i) => ({
       ...c,
       score: scoreCharacter(chars[i], c.strokes, size, th),
     }))
     setCells(scored)
 
-    if (!reported) {
+    if (!reportedRef.current) {
+      reportedRef.current = true
       setReported(true)
       onJudged?.(combineVerdicts(scored.map((c) => c.score.verdict)))
     }
   }
 
   function reset() {
+    window.clearTimeout(judgeTimer.current)
     setCells(chars.map(emptyCell))
     setReported(false)
     setLoose(false)
   }
 
   function undo() {
+    window.clearTimeout(judgeTimer.current)
     setCells((prev) => {
       // 從最後一格有東西的那格拿掉一筆
       const last = [...prev].reverse().findIndex((c) => c.strokes.length > 0)
@@ -182,7 +202,8 @@ export function WritingPad({
             strokes={cells[i].strokes}
             ghost={showGhost ? outlineFor(ch) : undefined}
             verdicts={verdictsFor(cells[i], ch)}
-            onStroke={(points, byPen) => addStroke(i, points, byPen)}
+            onStroke={(points, byPen, continued) => addStroke(i, points, byPen, continued)}
+            onStrokeStart={() => window.clearTimeout(judgeTimer.current)}
             onPenOnlyBlocked={onPenOnlyBlocked}
           />
         ))}
