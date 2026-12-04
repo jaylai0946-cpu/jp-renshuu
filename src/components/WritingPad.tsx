@@ -85,7 +85,9 @@ export function WritingPad({
   // 判分延遲用：計時器、和計時器觸發時要用的「是否已回報」
   const judgeTimer = useRef<number | undefined>(undefined)
   const reportedRef = useRef(false)
-  reportedRef.current = reported
+  useEffect(() => {
+    reportedRef.current = reported
+  }, [reported])
   useEffect(() => () => window.clearTimeout(judgeTimer.current), [])
   /**
    * 這個字有沒有哪一筆不是用 Apple Pencil 寫的。
