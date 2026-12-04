@@ -88,7 +88,8 @@ export function WritingPad({
   useEffect(() => {
     reportedRef.current = reported
   }, [reported])
-  useEffect(() => () => window.clearTimeout(judgeTimer.current), [])
+  // 換字、換模式、卸載時，還沒觸發的判分就取消
+  useEffect(() => () => window.clearTimeout(judgeTimer.current), [text, mode])
   /**
    * 這個字有沒有哪一筆不是用 Apple Pencil 寫的。
    * penOnly 開著但人在筆電上用滑鼠寫，照筆的標準判會幾乎全錯，所以改用寬鬆的門檻
@@ -99,7 +100,6 @@ export function WritingPad({
   const resetKey = `${text}|${mode}`
   const [prevKey, setPrevKey] = useState(resetKey)
   if (resetKey !== prevKey) {
-    window.clearTimeout(judgeTimer.current)
     setPrevKey(resetKey)
     setCells(chars.map(emptyCell))
     setShowGhost(mode === 'trace')
